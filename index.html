@@ -169,7 +169,7 @@ nav.abas button[aria-current="page"]{color:var(--tinta);font-weight:700}
     <button data-v="mes"><svg viewBox="0 0 24 24"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Mês</button>
     <button data-v="contas"><svg viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>Contas</button>
     <button data-v="mercado"><svg viewBox="0 0 24 24"><path d="M3 4h2l2.4 11h11L21 7H6.2"/><circle cx="9" cy="19.5" r="1.4"/><circle cx="17" cy="19.5" r="1.4"/></svg>Mercado</button>
-    <button data-v="ajustes"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Ajustes</button>
+    <button data-v="ajustes"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.2"/></svg>Metas</button>
   </div>
 </nav>
 
@@ -217,6 +217,7 @@ const S = {
   user: null, cats: [], formas: [],
   mes: { y: hoje.getFullYear(), m: hoje.getMonth() + 1 },
   mesContas: { y: hoje.getFullYear(), m: hoje.getMonth() + 1 },
+  mesMetas: { y: hoje.getFullYear(), m: hoje.getMonth() + 1 },
   view: 'lancar',
   lanc: { cent: 0, cat: null, forma: Number(localStorage.getItem('ultimaForma')) || null, data: hojeISO(), obs: '' },
 };
@@ -567,15 +568,21 @@ async function compraAberta() {
 async function renderMercado() {
   const el = $('#v-mercado');
   const compra = await compraAberta();
-  const [ir_, cat] = await Promise.all([
+  const [ir_, cat, usos, hist] = await Promise.all([
     sb.from('compra_itens').select('*').eq('compra_id', compra.id).order('id'),
     sb.from('itens_catalogo').select('*').eq('ativo', true).order('nome'),
+    sb.from('compra_itens').select('item_id, compra_id').neq('compra_id', compra.id).not('item_id', 'is', null),
+    sb.from('compras').select('id, fechada_em, cupom_path, lancamentos(valor, data), compra_itens(id)').eq('status', 'fechada').order('fechada_em', { ascending: false }).limit(24),
   ]);
   const itens = ir_.data || []; const catalogo = cat.data || [];
   const naLista = new Set(itens.map(i => i.item_id).filter(Boolean));
   const prev = itens.reduce((a, i) => a + Number(i.valor_previsto || 0), 0);
   const marcados = itens.filter(i => i.marcado).length;
-  const sugest = catalogo.filter(c => !naLista.has(c.id));
+  // Itens frequentes: em quantas compras anteriores o item apareceu (mais comprados primeiro)
+  const freq = {}; for (const u of (usos.data || [])) { freq[u.item_id] = freq[u.item_id] || new Set(); freq[u.item_id].add(u.compra_id); }
+  const vezes = id => freq[id]?.size || 0;
+  const sugest = catalogo.filter(c => !naLista.has(c.id)).sort((a, b) => vezes(b.id) - vezes(a.id) || a.nome.localeCompare(b.nome, 'pt-BR')).slice(0, 20);
+  const historico = (hist.data || []).map(h => ({ ...h, total: (h.lancamentos || []).reduce((a, l) => a + Number(l.valor), 0), data: h.lancamentos?.[0]?.data || (h.fechada_em || '').slice(0, 10), n: (h.compra_itens || []).length }));
 
   el.innerHTML = `
     <div class="topo"><h1>Mercado</h1><span class="muted small">${marcados}/${itens.length} no carrinho</span></div>
@@ -592,8 +599,11 @@ async function renderMercado() {
       <datalist id="dl-cat">${catalogo.map(c => `<option value="${esc(c.nome)}">`).join('')}</datalist>
       <button class="btn sec bloco" style="margin-top:10px">Adicionar à lista</button>
     </form>
-    ${sugest.length ? `<div class="secao-t">Itens frequentes</div><div class="chips">${sugest.map(c => `<button class="chip" data-cat='${esc(JSON.stringify(c))}'>${esc(c.nome)}${c.ultimo_valor ? ` <span class="muted small">${brl(c.ultimo_valor)}</span>` : ''}</button>`).join('')}</div>` : ''}
-    <button class="btn bloco" id="finalizar" style="margin-top:20px" ${itens.length ? '' : 'disabled'}>Finalizar compra</button>`;
+    ${sugest.length ? `<div class="secao-t">Itens frequentes</div><p class="small muted" style="margin:-4px 0 8px">Os mais comprados primeiro, com o último preço pago. Toque para pôr na lista.</p><div class="chips">${sugest.map(c => `<button class="chip" data-cat='${esc(JSON.stringify(c))}'>${esc(c.nome)}${c.ultimo_valor ? ` <span class="muted small">${brl(c.ultimo_valor)}</span>` : ''}</button>`).join('')}</div>` : ''}
+    <button class="btn bloco" id="finalizar" style="margin-top:20px" ${itens.length ? '' : 'disabled'}>Finalizar compra</button>
+    <div class="secao-t" style="margin-top:28px">Compras anteriores</div>
+    <div class="lista">${historico.map(h => `<div class="item toque" data-hist="${h.id}"><div class="grow"><div>${h.data ? dataCurta(h.data) + '/' + h.data.slice(2, 4) : '—'}</div><div class="small muted">${h.n} itens${h.cupom_path ? ' · com foto do cupom' : ''}</div></div><div class="num" style="font-weight:600">${brl(h.total)}</div></div>`).join('') || '<div class="vazio">As compras finalizadas aparecem aqui.</div>'}</div>`;
+  el.querySelectorAll('[data-hist]').forEach(b => b.addEventListener('click', () => verCompra(historico.find(h => h.id === Number(b.dataset.hist)))));
 
   const addItem = async (desc, qtd, val, catItem) => {
     let itemId = catItem?.id;
@@ -680,17 +690,63 @@ function finalizarCompra(compra, itens) {
   });
 }
 
-/* ================= AJUSTES ================= */
+async function verCompra(h) {
+  const { data: its } = await sb.from('compra_itens').select('*').eq('compra_id', h.id).order('id');
+  let foto = '';
+  if (h.cupom_path) { const { data } = await sb.storage.from('cupons').createSignedUrl(h.cupom_path, 300); if (data?.signedUrl) foto = data.signedUrl; }
+  const prevT = (its || []).reduce((a, i) => a + Number(i.valor_previsto || 0), 0);
+  abrirSheet(`
+    <h2>Compra de ${h.data ? dataCurta(h.data) + '/' + h.data.slice(0, 4) : ''}</h2>
+    <div class="lista" style="margin-top:12px">${(its || []).map(i => {
+      const p = Number(i.valor_previsto || 0), r = i.valor_real != null ? Number(i.valor_real) : null;
+      return `<div class="item"><div class="grow">${esc(i.descricao)}${i.quantidade ? ` <span class="small muted">${esc(i.quantidade)}</span>` : ''}
+        ${r != null && p && Math.abs(r - p) >= 0.01 ? `<div class="small ${r > p ? 'estouro-t' : 'ok-t'}">previsto ${brl(p)}</div>` : ''}</div>
+        <div class="num">${brl(r ?? p)}</div></div>`;
+    }).join('')}</div>
+    <div class="folha" style="margin-top:12px">
+      <div class="row between"><span class="muted">Previsto na lista</span><span class="num">${brl(prevT)}</span></div>
+      <div class="row between" style="margin-top:4px"><b>Pago</b><b class="num">${brl(h.total)}</b></div>
+    </div>
+    ${foto ? `<a class="btn sec bloco" style="display:block;text-align:center;margin-top:12px;text-decoration:none" href="${foto}" target="_blank" rel="noopener">Ver foto do cupom</a>` : ''}
+    <button class="btn bloco" id="repetir" style="margin-top:12px">Pôr estes itens na lista atual</button>`, (sh, fechar) => {
+    $('#repetir', sh).addEventListener('click', async () => {
+      const atual = await compraAberta();
+      const { error } = await sb.from('compra_itens').insert((its || []).map(i => ({ compra_id: atual.id, item_id: i.item_id, descricao: i.descricao, quantidade: i.quantidade, valor_previsto: i.valor_real ?? i.valor_previsto })));
+      if (error) return erro(error);
+      fechar(); aviso('Itens adicionados à lista'); renderMercado().catch(erro);
+    });
+  });
+}
+
+/* ================= METAS (e ajustes) ================= */
 async function renderAjustes() {
-  const el = $('#v-ajustes'); const m = S.mes; const metas = await garantirMetas(m);
+  const el = $('#v-ajustes'); const m = S.mesMetas; const ant = somaMes(m, -1);
+  const [metas, metasAnt, gAnt] = await Promise.all([
+    garantirMetas(m), garantirMetas(ant),
+    sb.from('lancamentos').select('categoria_id,valor').gte('data', mesISO(ant.y, ant.m)).lte('data', fimMes(ant)),
+  ]);
+  const gastoAnt = {}; for (const x of (gAnt.data || [])) gastoAnt[x.categoria_id] = (gastoAnt[x.categoria_id] || 0) + Number(x.valor);
+  const totGastoAnt = Object.values(gastoAnt).reduce((a, b) => a + b, 0);
+  const totMetaAnt = metasAnt.reduce((a, x) => a + Number(x.valor), 0);
+  const nomeAnt = NOMES_MES[ant.m - 1];
   el.innerHTML = `
-    <div class="topo"><h1>Ajustes</h1></div>
-    <div class="row between"><h2>Metas</h2>${navMes('mes')}</div>
-    <form id="f-metas" class="lista" style="margin-top:10px">${S.cats.map(c => {
+    <div class="topo"><h1>Metas</h1>${navMes('mesMetas')}</div>
+    <p class="small muted" style="margin:-6px 2px 10px">Abaixo de cada categoria: quanto você gastou em ${esc(nomeAnt)} e qual era a meta.</p>
+    <form id="f-metas" class="lista">${S.cats.map(c => {
       const mt = metas.find(x => x.categoria_id === c.id);
-      return `<label class="item"><span class="grow">${esc(c.nome)}</span><input class="in num" style="width:40%;text-align:right" inputmode="decimal" data-cat="${c.id}" value="${mt ? brlCurto(mt.valor) : ''}" placeholder="sem meta"></label>`;
-    }).join('')}</form>
+      const ma = metasAnt.find(x => x.categoria_id === c.id);
+      const g = gastoAnt[c.id] || 0; const passou = ma && g > Number(ma.valor);
+      return `<label class="item"><span class="grow"><span>${esc(c.nome)}</span>
+        <span class="small" style="display:block;margin-top:2px"><span class="${passou ? 'estouro-t' : 'muted'}">${esc(nomeAnt)}: ${brl(g)}</span><span class="muted">${ma ? ' / meta ' + brl(ma.valor) : ''}</span></span></span>
+        <input class="in num" style="width:38%;text-align:right" inputmode="decimal" data-cat="${c.id}" data-ant="${g.toFixed(2)}" data-meta-ant="${ma ? Number(ma.valor).toFixed(2) : ''}" value="${mt ? brlCurto(mt.valor) : ''}" placeholder="sem meta" aria-label="Meta de ${esc(c.nome)}"></label>`;
+    }).join('')}
+    <div class="item"><span class="grow"><b>Total</b><span class="small muted" style="display:block">${esc(nomeAnt)}: ${brl(totGastoAnt)}${totMetaAnt ? ' / meta ' + brl(totMetaAnt) : ''}</span></span><b class="num" id="tot-metas"></b></div></form>
+    <div class="row" style="margin-top:10px;gap:8px">
+      <button class="btn sec grow" id="usar-gasto" type="button">Usar gastos de ${esc(nomeAnt)}</button>
+      <button class="btn sec grow" id="usar-meta" type="button">Repetir metas de ${esc(nomeAnt)}</button>
+    </div>
     <button class="btn bloco" id="salvar-metas" style="margin-top:10px">Salvar metas de ${esc(rotuloMes(m))}</button>
+    <h2 style="margin-top:32px">Ajustes</h2>
     <h2 style="margin-top:28px">Categorias</h2>
     <div class="chips" style="margin-top:8px">${S.cats.map(c => `<span class="chip">${esc(c.nome)}</span>`).join('')}</div>
     <form class="row" id="f-cat" style="margin-top:8px"><input class="in grow" id="n-cat" placeholder="Nova categoria" aria-label="Nova categoria"><button class="btn sec">Adicionar</button></form>
@@ -699,7 +755,19 @@ async function renderAjustes() {
     <form class="row" id="f-forma" style="margin-top:8px"><input class="in grow" id="n-forma" placeholder="Nova forma" aria-label="Nova forma de pagamento"><button class="btn sec">Adicionar</button></form>
     <div class="folha" style="margin-top:28px"><div class="small muted">Conectado como</div><div>${esc(S.user.email)}</div>
     <button class="btn perigo bloco" id="sair" style="margin-top:12px">Sair</button></div>`;
-  ligarNavMes(el, 'mes', renderAjustes);
+  ligarNavMes(el, 'mesMetas', renderAjustes);
+  const inputs = [...el.querySelectorAll('#f-metas input')];
+  const somarMetas = () => { $('#tot-metas', el).textContent = brl(inputs.reduce((a, i) => a + parseValor(i.value), 0)); };
+  inputs.forEach(i => i.addEventListener('input', somarMetas)); somarMetas();
+  $('#usar-gasto', el).addEventListener('click', () => {
+    inputs.forEach(i => { const g = Number(i.dataset.ant); i.value = g > 0 ? brlCurto(Math.ceil(g / 10) * 10) : ''; });
+    somarMetas(); aviso(`Preenchido com os gastos de ${nomeAnt}, arredondados para cima. Ajuste e salve.`);
+  });
+  $('#usar-meta', el).addEventListener('click', () => {
+    if (!totMetaAnt) return aviso(`${nomeAnt} não tem metas`);
+    inputs.forEach(i => { i.value = i.dataset.metaAnt ? brlCurto(Number(i.dataset.metaAnt)) : ''; });
+    somarMetas(); aviso('Metas repetidas. Ajuste e salve.');
+  });
   $('#salvar-metas', el).addEventListener('click', async () => {
     const mi = mesISO(m.y, m.m); const ups = []; const dels = [];
     el.querySelectorAll('#f-metas input').forEach(i => { const v = parseValor(i.value); const cid = Number(i.dataset.cat); if (i.value.trim() && v > 0) ups.push({ mes: mi, categoria_id: cid, valor: v, user_id: S.user.id }); else dels.push(cid); });
@@ -724,8 +792,10 @@ $('#form-login').addEventListener('submit', async e => {
   e.preventDefault(); const f = e.target; $('#login-erro').textContent = '';
   const { data, error } = await sb.auth.signInWithPassword({ email: f.email.value.trim(), password: f.senha.value });
   if (error) { $('#login-erro').textContent = 'E-mail ou senha incorretos.'; return; }
-  entrarNoApp(data.user);
+  // recarregar a página depois do login faz o Safari oferecer "Salvar senha"
+  location.replace(location.pathname + '?entrou=' + Date.now());
 });
+if (location.search) history.replaceState(null, '', location.pathname);
 const { data: { session } } = await sb.auth.getSession();
 if (session) entrarNoApp(session.user); else $('#tela-login').classList.remove('hidden');
 </script>
