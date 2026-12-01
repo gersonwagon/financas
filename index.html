@@ -189,6 +189,10 @@ nav.abas .wrap{display:grid;grid-template-columns:repeat(6,1fr);width:100%;max-w
 nav.abas button{border:0;background:none;padding:6px 0;min-width:0;letter-spacing:-.01em;display:flex;flex-direction:column;align-items:center;gap:2px;font-size:.72rem;color:var(--suave);font-weight:500}
 nav.abas svg{width:24px;height:24px;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
 nav.abas button[aria-current="page"]{color:var(--acento);font-weight:700}
+nav.abas button[aria-current="page"] svg{background:var(--tinta);color:#fff;border-radius:999px;padding:4px 14px;box-sizing:content-box;margin-top:-4px}
+.resumo-contas{margin:10px 0 12px;padding:12px 0;border-top:1px solid var(--linha);border-bottom:1px solid var(--linha)}
+.resumo-contas .grande{font-family:"Bricolage Grotesque",sans-serif;font-size:1.9rem;font-weight:700;letter-spacing:-.02em;line-height:1.15}
+.pct-renda{font-family:"Bricolage Grotesque",sans-serif;font-size:1.5rem;font-weight:700;color:var(--acento)}
 
 .veu{position:fixed;inset:0;background:rgba(15,30,22,.45);z-index:40;display:flex;align-items:flex-end;justify-content:center}
 .sheet{background:var(--papel);width:100%;max-width:520px;border-radius:18px 18px 0 0;padding:16px 16px calc(20px + var(--safe-b));max-height:92dvh;overflow:auto;animation:sobe .22s ease-out}
@@ -614,6 +618,7 @@ async function renderContas() {
   if (cr.error) throw cr.error;
   const C = cr.data; const renda = mr.data ? Number(mr.data.renda) : 0;
   const total = C.reduce((a, x) => a + Number(x.valor), 0);
+  const contasFV = C.filter(x => x.grupo === 'fixa' || x.grupo === 'variavel').reduce((a, x) => a + Number(x.valor), 0);
   const pagoTotal = C.filter(x => x.pago).reduce((a, x) => a + Number(x.valor), 0);
   const ehAtual = m.y === hoje.getFullYear() && m.m === hoje.getMonth() + 1;
   const diaHoje = hoje.getDate();
@@ -652,6 +657,11 @@ async function renderContas() {
     <div class="topo"><h1>Contas</h1>${navMes('mesContas')}</div>
     <div class="folha">
       <div class="row between"><span class="muted small">Renda do mês</span><button class="link num" id="ed-renda">${brl(renda)}</button></div>
+      <div class="resumo-contas">
+        <div class="muted small">Contas (fixas + variáveis)</div>
+        <div class="row between" style="align-items:baseline"><span class="grande num">${brl(contasFV)}</span>
+        <span class="num pct-renda">${renda ? (contasFV / renda * 100).toFixed(1).replace('.', ',') + '%' : '—'}<span class="muted small" style="font-weight:500"> da renda</span></span></div>
+      </div>
       <div class="row between"><span class="muted small">Contas + investimentos</span><span class="num">${brl(total)}</span></div>
       <div class="row between" style="margin-top:6px"><b>Saldo</b><b class="num ${saldo < 0 ? 'estouro-t' : 'ok-t'}">${brl(saldo)}</b></div>
       <div class="barra" style="margin-top:10px"><i style="width:${total ? Math.min(100, pagoTotal / total * 100) : 0}%"></i></div>
