@@ -1,11 +1,12 @@
 // Robô do Telegram para o app de finanças do Gerson.
-// Recebe texto ou áudio, transcreve (Groq/Whisper), interpreta com o Claude (tool use)
+// Recebe texto ou áudio, transcreve (Groq ou OpenAI), interpreta com o Claude (tool use)
 // e grava/consulta no Supabase. Só aceita mensagens do Telegram autorizado (TELEGRAM_ALLOWED_ID).
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const TG_TOKEN = Deno.env.get("TELEGRAM_BOT_TOKEN")!;
 const TG_SECRET = Deno.env.get("TELEGRAM_WEBHOOK_SECRET")!;
-const GROQ_KEY = Deno.env.get("GROQ_API_KEY")!;
+const GROQ_KEY = Deno.env.get("GROQ_API_KEY");     // opção 1 (grátis)
+const OPENAI_KEY = Deno.env.get("OPENAI_API_KEY"); // opção 2 (paga, centavos)
 const ANTHROPIC_KEY = Deno.env.get("ANTHROPIC_API_KEY")!;
 const MODEL = Deno.env.get("CLAUDE_MODEL") ?? "claude-haiku-5-5";
 const ALLOWED_TG_ID = Number(Deno.env.get("TELEGRAM_ALLOWED_ID")); // único Telegram autorizado
@@ -273,20 +274,31 @@ Regras:
   return { resposta: "Não consegui concluir. Pode repetir de outro jeito?", lancados: ctx.lancados };
 }
 
-/* ---------------- transcrição (Groq / Whisper) ---------------- */
+/* ---------------- transcrição (Groq ou OpenAI) ---------------- */
 async function transcrever(fileId: string): Promise<string> {
   const f = await tg("getFile", { file_id: fileId });
   const caminho = f?.result?.file_path; if (!caminho) throw new Error("Não consegui baixar o áudio");
   const audio = await (await fetch(`https://api.telegram.org/file/bot${TG_TOKEN}/${caminho}`)).arrayBuffer();
-  const form = new FormData();
-  form.append("file", new Blob([audio], { type: "audio/ogg" }), "audio.ogg");
-  form.append("model", "whisper-large-v3");
-  form.append("language", "pt");
-  form.append("prompt", "Gastos pessoais: almoço, gasolina, mercado, padaria, Lanche G, Pratos Casal, BNI, farmácia, Cred Brad, Cred Nu, Pix, Caju, condomínio, reais.");
-  const r = await fetch("https://api.groq.com/openai/v1/audio/transcriptions", { method: "POST", headers: { Authorization: `Bearer ${GROQ_KEY}` }, body: form });
-  const j = await r.json();
-  if (!r.ok) throw new Error(`Transcrição: ${j?.error?.message ?? r.status}`);
-  return String(j.text ?? "").trim();
+  const dica = "Gastos pessoais: almoço, gasolina, mercado, padaria, Lanche G, Pratos Casal, BNI, farmácia, Cred Brad, Cred Nu, Pix, Caju, condomínio, reais.";
+  // Groq se houver chave; senão OpenAI (tenta modelos do mais novo ao mais antigo)
+  const tentativas = GROQ_KEY
+    ? [{ url: "https://api.groq.com/openai/v1/audio/transcriptions", chave: GROQ_KEY, modelo: "whisper-large-v3" }]
+    : ["gpt-transcribe", "gpt-4o-mini-transcribe", "whisper-1"].map((modelo) => ({ url: "https://api.openai.com/v1/audio/transcriptions", chave: OPENAI_KEY, modelo }));
+  if (!tentativas[0].chave) throw new Error("Falta a chave de transcrição (GROQ_API_KEY ou OPENAI_API_KEY)");
+  let ultimoErro = "";
+  for (const t of tentativas) {
+    const form = new FormData();
+    form.append("file", new Blob([audio], { type: "audio/ogg" }), "audio.ogg");
+    form.append("model", t.modelo);
+    form.append("language", "pt");
+    form.append("prompt", dica);
+    const r = await fetch(t.url, { method: "POST", headers: { Authorization: `Bearer ${t.chave}` }, body: form });
+    const j = await r.json().catch(() => ({}));
+    if (r.ok) return String(j.text ?? "").trim();
+    ultimoErro = j?.error?.message ?? String(r.status);
+    if (r.status === 401 || r.status === 429) break; // chave inválida ou sem crédito: não adianta trocar de modelo
+  }
+  throw new Error(`Transcrição: ${ultimoErro}`);
 }
 
 /* ---------------- tratamento de cada atualização ---------------- */
