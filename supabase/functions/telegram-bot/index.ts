@@ -4,7 +4,8 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const TG_TOKEN = Deno.env.get("TELEGRAM_BOT_TOKEN")!;
-const TG_SECRET = Deno.env.get("TELEGRAM_WEBHOOK_SECRET")!;
+// o Telegram só aceita A-Z, a-z, 0-9, "_" e "-": descarta espaços, quebras de linha e símbolos colados por engano
+const TG_SECRET = (Deno.env.get("TELEGRAM_WEBHOOK_SECRET") ?? "").replace(/[^A-Za-z0-9_-]/g, "").slice(0, 256);
 const GROQ_KEY = Deno.env.get("GROQ_API_KEY");     // opção 1 (grátis)
 const OPENAI_KEY = Deno.env.get("OPENAI_API_KEY"); // opção 2 (paga, centavos)
 const ANTHROPIC_KEY = Deno.env.get("ANTHROPIC_API_KEY")!;
@@ -348,11 +349,12 @@ Deno.serve(async (req) => {
   const url = new URL(req.url);
   // Liga o robô a esta função (pode ser chamado de novo sem problema: só reaponta o webhook)
   if (req.method === "GET" && url.searchParams.get("configurar") === "1") {
+    if (TG_SECRET.length < 16) return new Response(JSON.stringify({ webhook: "TELEGRAM_WEBHOOK_SECRET curta demais (mínimo 16 letras/números)" }), { headers: { "content-type": "application/json" } });
     const r = await tg("setWebhook", { url: FN_URL, secret_token: TG_SECRET, allowed_updates: ["message", "callback_query"], drop_pending_updates: true });
     await tg("setMyCommands", { commands: [{ command: "start", description: "Como usar" }] });
     return new Response(JSON.stringify({ webhook: r.ok ? "configurado" : r.description }), { headers: { "content-type": "application/json" } });
   }
-  if (req.method !== "POST" || req.headers.get("x-telegram-bot-api-secret-token") !== TG_SECRET) {
+  if (req.method !== "POST" || TG_SECRET.length < 16 || req.headers.get("x-telegram-bot-api-secret-token") !== TG_SECRET) {
     return new Response("não autorizado", { status: 401 });
   }
   const update = await req.json();
