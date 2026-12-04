@@ -60,10 +60,10 @@ Deno.serve(async (req) => {
     headers: { "x-api-key": Deno.env.get("ANTHROPIC_API_KEY") ?? "", "anthropic-version": "2023-06-01", "content-type": "application/json" },
     body: JSON.stringify({
       model: MODELO, max_tokens: 4000,
-      tools: [FERRAMENTA], tool_choice: { type: "tool", name: "registrar_cupom" },
+      tools: [FERRAMENTA],
       messages: [{ role: "user", content: [
         { type: "image", source: { type: "base64", media_type: tipo, data: imagem } },
-        { type: "text", text: "Esta é a foto de um cupom fiscal de compra no Brasil (NFC-e). Leia todos os itens, na ordem, com quantidade e valor de cada um, o total pago e a data. Valores em reais, use ponto como separador decimal no JSON. Não invente: se algo estiver ilegível, deixe de fora. Se a soma dos itens não bater com o total por causa de descontos, informe o desconto." },
+        { type: "text", text: "Esta é a foto de um cupom fiscal de compra no Brasil (NFC-e). Leia todos os itens, na ordem, com quantidade e valor de cada um, o total pago e a data. Valores em reais, use ponto como separador decimal no JSON. Não invente: se algo estiver ilegível, deixe de fora. Se a soma dos itens não bater com o total por causa de descontos, informe o desconto. Responda só chamando a ferramenta registrar_cupom." },
       ] }],
     }),
   });
