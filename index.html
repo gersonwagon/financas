@@ -976,8 +976,8 @@ function finalizarCompra(compra, itens) {
   const formaPadrao = S.lanc.forma;
   abrirSheet(`
     <h2>Finalizar compra</h2>
-    <button class="btn bloco" id="fx-qr" style="margin:12px 0 6px"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-4px;margin-right:6px"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4M8 12h8"/></svg>Ler QR code da nota</button>
-    <p class="small muted" id="fx-qr-info">Preenche o total, a data e os preços pela nota fiscal. Ou ajuste os valores à mão.</p>
+    <button class="btn bloco" id="fx-qr" hidden style="margin:12px 0 6px"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-4px;margin-right:6px"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4M8 12h8"/></svg>Ler QR code da nota</button>
+    <p class="small muted" id="fx-qr-info">Ajuste os valores pelo cupom, se quiser. O total entra como um gasto em Mercado.</p>
     <div class="lista" style="margin:10px 0">${itens.map(i => `<div class="item"><div class="grow">${esc(i.descricao)}${i.quantidade ? ` <span class="small muted">${esc(i.quantidade)}</span>` : ''}</div>
       <input class="in num fx-v" data-id="${i.id}" inputmode="decimal" style="width:34%;text-align:right" value="${brlCurto(i.valor_real ?? i.valor_previsto)}" aria-label="Valor de ${esc(i.descricao)}"></div>`).join('')}</div>
     <div id="fx-extras"></div>
