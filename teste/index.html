@@ -214,6 +214,7 @@ nav.abas button[aria-current="page"] svg{background:var(--tinta);color:#fff;bord
 
 .login{min-height:85dvh;display:flex;flex-direction:column;justify-content:center}
 .login h1{font-size:2.2rem;color:var(--acento)}
+#fx-qr,#fx-qr-info{display:none}
 </style>
 </head>
 <body>
@@ -1030,14 +1031,88 @@ function abrirModoMercado(compra, itens) {
   desenhar(); document.body.appendChild(tela);
 }
 
+
+/* ---------- QR code da NFC-e ---------- */
+let jsQR = null;
+async function carregarJsQR() { if (!jsQR) jsQR = (await import('https://cdn.jsdelivr.net/npm/jsqr@1.4.0/+esm')).default; return jsQR; }
+function lerQR(aoLer) {
+  const tela = document.createElement('div');
+  tela.style.cssText = 'position:fixed;inset:0;z-index:60;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#fff';
+  tela.innerHTML = `<video playsinline muted style="width:100%;height:100%;object-fit:cover;position:absolute;inset:0"></video>
+    <div style="position:relative;width:64vw;height:64vw;max-width:300px;max-height:300px;border:3px solid #fff;border-radius:18px;box-shadow:0 0 0 100vmax rgba(0,0,0,.45)"></div>
+    <p style="position:relative;margin:18px 24px 0;text-align:center">Aponte para o QR code da nota fiscal</p>
+    <div style="position:absolute;left:16px;right:16px;bottom:calc(24px + env(safe-area-inset-bottom));display:flex;gap:10px">
+      <label class="btn sec" style="flex:1;display:flex;justify-content:center;align-items:center;background:#fff;color:#1F4D3A">Usar foto<input type="file" accept="image/*" capture="environment" hidden id="qr-foto"></label>
+      <button class="btn sec" id="qr-cancelar" style="flex:1;background:#fff;color:#1F4D3A">Cancelar</button></div>`;
+  document.body.appendChild(tela);
+  const video = tela.querySelector('video'); const cv = document.createElement('canvas'); const ctx = cv.getContext('2d', { willReadFrequently: true });
+  let stream = null, ativo = true;
+  const fechar = () => { ativo = false; stream?.getTracks().forEach(t => t.stop()); tela.remove(); };
+  const achou = txt => { if (!ativo) return; fechar(); vibrar(); aoLer(txt); };
+  tela.querySelector('#qr-cancelar').addEventListener('click', fechar);
+  const decodificar = (img, w, h) => {
+    const fator = Math.min(1, 1000 / Math.max(w, h)); cv.width = Math.round(w * fator); cv.height = Math.round(h * fator);
+    ctx.drawImage(img, 0, 0, cv.width, cv.height);
+    const d = ctx.getImageData(0, 0, cv.width, cv.height);
+    return jsQR(d.data, d.width, d.height, { inversionAttempts: 'attemptBoth' })?.data;
+  };
+  tela.querySelector('#qr-foto').addEventListener('change', async e => {
+    const f = e.target.files[0]; if (!f) return;
+    await carregarJsQR();
+    const img = await createImageBitmap(f);
+    const txt = decodificar(img, img.width, img.height);
+    if (txt) achou(txt); else aviso('Não achei o QR code na foto. Tente mais perto e com luz.');
+  });
+  (async () => {
+    try {
+      await carregarJsQR();
+      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } }, audio: false });
+      if (!ativo) return stream.getTracks().forEach(t => t.stop());
+      video.srcObject = stream; await video.play();
+      const passo = () => {
+        if (!ativo) return;
+        if (video.readyState >= 2 && video.videoWidth) { const txt = decodificar(video, video.videoWidth, video.videoHeight); if (txt) return achou(txt); }
+        setTimeout(() => requestAnimationFrame(passo), 120);
+      };
+      passo();
+    } catch (e) {
+      tela.querySelector('p').textContent = 'Não consegui abrir a câmera. Toque em "Usar foto" e fotografe o QR code.';
+    }
+  })();
+}
+async function consultarNFCe(url) {
+  if (!/^https?:\/\/[^/]*\.gov\.br\//i.test(url)) return { erro: 'Esse QR code não é de uma nota fiscal' };
+  try {
+    const { data, error } = await sb.functions.invoke('nfce', { body: { url } });
+    if (error) { let msg = null; try { msg = (await error.context.json()).erro; } catch (_) {} return { erro: msg || 'Não consegui consultar a nota agora' }; }
+    return data;
+  } catch (e) { return { erro: 'Não consegui consultar a nota agora' }; }
+}
+// liga cada item da lista ao item da nota com mais palavras em comum ("pao forma" ~ "PAO FORMA PULLMAN 480G")
+function casarItens(lista, daNota) {
+  const pal = s => String(s).toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z ]/g, ' ').split(/\s+/).filter(w => w.length >= 3 && !['com', 'sem', 'para', 'kg', 'und', 'pct', 'cx', 'trabalho'].includes(w));
+  const parece = (a, b) => a === b || (Math.min(a.length, b.length) >= 3 && (a.startsWith(b) || b.startsWith(a)));
+  const pares = [];
+  lista.forEach(i => { const pi = pal(i.descricao); daNota.forEach((n, k) => {
+    const pn = pal(n.descricao); const pontos = pi.filter(a => pn.some(b => parece(a, b))).length;
+    if (pontos) pares.push({ id: i.id, k, pontos: pontos + (parece(pi[0] || '', pn[0] || '') ? 1 : 0) });
+  }); });
+  pares.sort((a, b) => b.pontos - a.pontos);
+  const usados = new Map(); const notaUsada = new Set();
+  for (const p of pares) { if (usados.has(p.id) || notaUsada.has(p.k)) continue; usados.set(p.id, p.k); notaUsada.add(p.k); }
+  return usados;
+}
+
 function finalizarCompra(compra, itens) {
   const catMercado = S.cats.find(c => c.nome === 'Mercado');
   const formaPadrao = S.lanc.forma;
   abrirSheet(`
     <h2>Finalizar compra</h2>
-    <p class="small muted">Ajuste os valores pelo cupom, se quiser. O total entra como um gasto em Mercado.</p>
+    <button class="btn bloco" id="fx-qr" style="margin:12px 0 6px"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-4px;margin-right:6px"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4M8 12h8"/></svg>Ler QR code da nota</button>
+    <p class="small muted" id="fx-qr-info">Preenche o total, a data e os preços pela nota fiscal. Ou ajuste os valores à mão.</p>
     <div class="lista" style="margin:10px 0">${itens.map(i => `<div class="item"><div class="grow">${esc(i.descricao)}${i.quantidade ? ` <span class="small muted">${esc(i.quantidade)}</span>` : ''}</div>
       <input class="in num fx-v" data-id="${i.id}" inputmode="decimal" style="width:34%;text-align:right" value="${brlCurto(i.valor_real ?? i.valor_previsto)}" aria-label="Valor de ${esc(i.descricao)}"></div>`).join('')}</div>
+    <div id="fx-extras"></div>
     <div class="folha stack">
       <div class="row between"><span>Total</span><b class="num" id="fx-tot"></b></div>
       <label class="campo"><span>Total do cupom (se for diferente)</span><input class="in num" id="fx-cupom" inputmode="decimal" placeholder="Opcional"></label>
@@ -1047,6 +1122,24 @@ function finalizarCompra(compra, itens) {
     </div>`, (sh, fechar) => {
     const somar = () => { const t = [...sh.querySelectorAll('.fx-v')].reduce((a, x) => a + parseValor(x.value), 0); $('#fx-tot', sh).textContent = brl(t); return t; };
     sh.querySelectorAll('.fx-v').forEach(x => x.addEventListener('input', somar)); somar();
+    let nota = null; // itens da NFC-e que não estavam na lista
+    $('#fx-qr', sh).addEventListener('click', () => lerQR(async url => {
+      const info = $('#fx-qr-info', sh); info.textContent = 'Consultando a nota na Fazenda…';
+      const r = await consultarNFCe(url);
+      if (r.erro) { info.textContent = r.erro + '. Ajuste os valores à mão, se preferir.'; return aviso(r.erro); }
+      const usados = casarItens(itens, r.itens);
+      for (const [idLista, ni] of usados) { const inp = sh.querySelector(`.fx-v[data-id="${idLista}"]`); if (inp) inp.value = brlCurto(r.itens[ni].valor); }
+      const sobra = r.itens.filter((_, k) => ![...usados.values()].includes(k));
+      nota = { ...r, sobra };
+      if (r.total) $('#fx-cupom', sh).value = brlCurto(r.total);
+      if (r.data) $('#fx-data', sh).value = r.data;
+      somar();
+      info.innerHTML = `<b>Nota lida${r.emitente ? ': ' + esc(r.emitente) : ''}.</b> ${r.itens.length} itens, total ${brl(r.total)}. ${usados.size} preço${usados.size === 1 ? '' : 's'} da sua lista atualizado${usados.size === 1 ? '' : 's'}.`;
+      $('#fx-extras', sh).innerHTML = sobra.length ? `<div class="secao-t">Na nota, fora da lista</div>
+        <div class="lista" style="margin-bottom:10px">${sobra.map(i => `<div class="item small"><div class="grow">${esc(i.descricao)} <span class="muted">${String(i.quantidade).replace('.', ',')}</span></div><div class="num">${brl(i.valor)}</div></div>`).join('')}</div>
+        <p class="small muted" style="margin:-4px 2px 12px">Esses itens entram no histórico desta compra.</p>` : '';
+      vibrar();
+    }));
     $('#fx-ok', sh).addEventListener('click', async () => {
       const btn = $('#fx-ok', sh); btn.disabled = true; btn.textContent = 'Salvando…';
       try {
@@ -1065,8 +1158,13 @@ function finalizarCompra(compra, itens) {
           await sb.from('compra_itens').update({ valor_real: v }).eq('id', it.id);
           if (it.item_id && v > 0) await sb.from('itens_catalogo').update({ ultimo_valor: v }).eq('id', it.item_id);
         }
+        if (nota?.sobra?.length) {
+          const { error: e0 } = await sb.from('compra_itens').insert(nota.sobra.map(i => ({ compra_id: compra.id, descricao: i.descricao, quantidade: String(i.quantidade).replace('.', ','), valor_real: i.valor, marcado: true })));
+          if (e0) throw e0;
+        }
         const data = $('#fx-data', sh).value;
-        const { error: e1 } = await sb.from('lancamentos').insert({ data, valor: total, categoria_id: catMercado.id, forma_id: Number($('#fx-forma', sh).value), obs: `Compra de mercado (${itens.length} itens)`, compra_id: compra.id });
+        const nItens = itens.length + (nota?.sobra?.length || 0);
+        const { error: e1 } = await sb.from('lancamentos').insert({ data, valor: total, categoria_id: catMercado.id, forma_id: Number($('#fx-forma', sh).value), obs: `Compra de mercado (${nItens} itens)${nota ? ' · NFC-e' : ''}`, compra_id: compra.id });
         if (e1) throw e1;
         const { error: e2 } = await sb.from('compras').update({ status: 'fechada', fechada_em: new Date().toISOString(), cupom_path }).eq('id', compra.id);
         if (e2) throw e2;

@@ -250,6 +250,7 @@ s = s[:ini] + r"""entrarNoApp({ id: 'local', email: 'este celular' }).then(() =>
 """ + s[fim:]
 
 s = s.replace("'ultimaForma'", "'teste_ultimaForma'")
+s = s.replace('</style>', '#fx-qr,#fx-qr-info{display:none}\n</style>', 1)
 assert 'supabase.co' not in s and 'sb_publishable' not in s
 out = raiz / 'teste'; out.mkdir(exist_ok=True)
 (out / 'index.html').write_text(s)
