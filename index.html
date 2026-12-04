@@ -101,6 +101,9 @@ h1{font-size:1.6rem} h2{font-size:1.2rem} h3{font-size:1rem}
 
 label.campo{display:block}
 label.campo>span{display:block;font-size:.85rem;color:var(--suave);margin-bottom:4px}
+input.in[type="date"]{-webkit-appearance:none;appearance:none;display:block;min-width:0;max-width:100%;text-align:left;line-height:1.2}
+input.in[type="date"]::-webkit-date-and-time-value{text-align:left;margin:0}
+.campo{min-width:0}
 input.in,select.in,textarea.in{font-size:16px;width:100%;border:1.5px solid var(--linha);border-radius:var(--r-s);padding:11px 12px;background:var(--folha);min-height:46px}
 input.in:focus,select.in:focus,textarea.in:focus{border-color:var(--acento);outline:none}
 
@@ -423,8 +426,8 @@ async function renderLancar() {
     <div class="grade-cat" id="ch-cat">${(S.catsUso || S.cats).map(c => `<button type="button" data-id="${c.id}" aria-pressed="${L.cat === c.id}">${catIc(c.id, 'p')}<span>${esc(c.nome)}</span></button>`).join('')}</div>
     <div class="secao-t">Pagamento</div>
     <div class="chips" id="ch-forma">${S.formas.map(f => `<button class="chip" data-id="${f.id}" aria-pressed="${L.forma === f.id}">${esc(f.nome)}</button>`).join('')}</div>
-    <div class="row" style="margin-top:16px">
-      <label class="campo" style="width:42%"><span>Data</span><input class="in" type="date" id="l-data" value="${L.data}"></label>
+    <div class="row" style="margin-top:16px;align-items:flex-start">
+      <label class="campo" style="width:44%;flex:none"><span>Data</span><input class="in" type="date" id="l-data" value="${L.data}"></label>
       <label class="campo grow"><span>Observação</span><input class="in" id="l-obs" value="${esc(L.obs)}" placeholder="Opcional"></label>
     </div>
     <button class="btn bloco" id="l-salvar" style="margin-top:14px">Lançar gasto</button>
