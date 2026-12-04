@@ -13,7 +13,7 @@ const TG_SECRET = TG_SECRET_ENV.length >= 16 ? TG_SECRET_ENV : Array.from(
 const GROQ_KEY = Deno.env.get("GROQ_API_KEY");     // opção 1 (grátis)
 const OPENAI_KEY = Deno.env.get("OPENAI_API_KEY"); // opção 2 (paga, centavos)
 const ANTHROPIC_KEY = Deno.env.get("ANTHROPIC_API_KEY")!;
-const MODEL = Deno.env.get("CLAUDE_MODEL") ?? "claude-haiku-5-5";
+const MODEL = Deno.env.get("CLAUDE_MODEL") ?? "claude-sonnet-5-5";
 const ALLOWED_TG_ID = Number(Deno.env.get("TELEGRAM_ALLOWED_ID")); // único Telegram autorizado
 const OWNER_UID = Deno.env.get("APP_OWNER_UID")!;                  // usuário do app dono dos dados
 const FN_URL = `${Deno.env.get("SUPABASE_URL")}/functions/v1/telegram-bot`;
@@ -232,8 +232,12 @@ async function executar(nome: string, inp: any, ctx: Ctx): Promise<unknown> {
 
 /* ---------------- memória curta da conversa ---------------- */
 async function historico() {
-  const { data } = await sb.from("telegram_mensagens").select("papel,texto").order("id", { ascending: false }).limit(10);
-  return (data ?? []).reverse().map((m) => ({ role: m.papel, content: m.texto }));
+  // cada mensagem leva data e hora, para o robô saber o que foi hoje e o que foi em outro dia
+  const { data } = await sb.from("telegram_mensagens").select("papel,texto,criado_em").order("id", { ascending: false }).limit(12);
+  const quando = (iso: string) => new Date(iso).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  const msgs = (data ?? []).reverse().map((m) => ({ role: m.papel, content: `[${quando(m.criado_em)}] ${m.texto}` }));
+  while (msgs.length && msgs[0].role !== "user") msgs.shift();
+  return msgs;
 }
 async function lembrar(papel: "user" | "assistant", texto: string) {
   await sb.from("telegram_mensagens").insert({ papel, texto });
@@ -255,7 +259,14 @@ Regras:
 - Correções ("não, foi no Nubank", "era 45") → corrigir_lancamento com o id do lançamento citado no histórico.
 - Perguntas sobre gastos, metas e contas → use as ferramentas de consulta e responda com os números.
 - Depois de registrar, confirme em uma linha: valor · categoria · forma (e data se não for hoje). Se a forma foi assumida, diga "(forma padrão)". Se a categoria passou da meta, avise em poucas palavras.
-- Nunca invente números: só os que vierem das ferramentas.`;
+- Nunca invente números: só os que vierem das ferramentas. Antes de dizer totais, se algo existe ou foi apagado, consulte.
+- O histórico mostra [dia/mês hora] de cada mensagem. Um lançamento de outro dia NÃO é o mesmo gasto de hoje: gastos repetidos em dias diferentes (almoço todo dia) são normais. Só pergunte se é duplicado quando for o mesmo valor e categoria no MESMO dia, com poucos minutos de diferença.
+- Pergunta não é pedido de mudança. "Esse foi de ontem, certo?" pede uma resposta, não uma correção: consulte e responda. Só altere ou apague com pedido claro.
+- Altere apenas o lançamento que o Gerson citou. Nunca "aproveite" para corrigir outros por conta própria; se notar algo estranho, pergunte.
+- Se não estiver claro a qual lançamento ele se refere, pergunte citando as opções (valor · categoria · data) antes de mexer.
+- Para registrar o gasto de hoje, use sempre registrar_gasto; não mude a data de um lançamento antigo para "reaproveitá-lo".
+- Ao corrigir, diga o antes e o depois em uma linha.
+- Não comece a resposta com [data hora]; isso é só do histórico.`;
   const msgs: any[] = [...(await historico()), { role: "user", content: texto }];
   const tools = ferramentas(cats, formas);
   for (let i = 0; i < 6; i++) {
@@ -337,7 +348,9 @@ async function tratar(update: any) {
       if (!texto) { await enviar(chat, "Não entendi o áudio. Pode repetir?"); return; }
     }
     if (!texto) { await enviar(chat, "Por enquanto entendo texto e áudio."); return; }
-    const { resposta, lancados } = await claude(texto);
+    const r0 = await claude(texto);
+    const resposta = r0.resposta.replace(/^\s*\[\d{2}\/\d{2}[^\]]*\]\s*/, "");
+    const lancados = r0.lancados;
     const prefixo = audio ? `🎙️ “${texto}”\n\n` : "";
     const botoes = lancados.length ? { reply_markup: { inline_keyboard: [lancados.map((id, i) => ({ text: lancados.length > 1 ? `Desfazer ${i + 1}` : "Desfazer", callback_data: `desfazer:${id}` }))] } } : {};
     await enviar(chat, prefixo + resposta, botoes);
