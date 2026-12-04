@@ -39,6 +39,13 @@ function itensDe(html: string) {
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ erro: "use POST" }, 405);
+  // só usuários logados no app
+  const token = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
+  let chave = "";
+  try { chave = Object.values(JSON.parse(Deno.env.get("SUPABASE_PUBLISHABLE_KEYS") ?? "{}"))[0] as string ?? ""; } catch (_) { /* */ }
+  if (!chave) chave = Deno.env.get("SUPABASE_ANON_KEY") ?? "";
+  const quem = await fetch(`${Deno.env.get("SUPABASE_URL")}/auth/v1/user`, { headers: { authorization: `Bearer ${token}`, apikey: chave } });
+  if (!token || !quem.ok) return json({ erro: "Entre no app de novo para ler a nota" }, 401);
   let url: URL;
   try { url = new URL(String((await req.json()).url ?? "").trim()); } catch (_) { return json({ erro: "QR code não é um link de nota fiscal" }, 400); }
   if (url.protocol !== "https:" && url.protocol !== "http:") return json({ erro: "link inválido" }, 400);
