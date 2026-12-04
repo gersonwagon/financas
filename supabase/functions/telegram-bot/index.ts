@@ -13,7 +13,7 @@ const TG_SECRET = TG_SECRET_ENV.length >= 16 ? TG_SECRET_ENV : Array.from(
 const GROQ_KEY = Deno.env.get("GROQ_API_KEY");     // opção 1 (grátis)
 const OPENAI_KEY = Deno.env.get("OPENAI_API_KEY"); // opção 2 (paga, centavos)
 const ANTHROPIC_KEY = Deno.env.get("ANTHROPIC_API_KEY")!;
-const MODEL = Deno.env.get("CLAUDE_MODEL") ?? "claude-sonnet-5-5";
+const MODEL = Deno.env.get("CLAUDE_MODEL") ?? "claude-haiku-5-5";
 const ALLOWED_TG_ID = Number(Deno.env.get("TELEGRAM_ALLOWED_ID")); // único Telegram autorizado
 const OWNER_UID = Deno.env.get("APP_OWNER_UID")!;                  // usuário do app dono dos dados
 const FN_URL = `${Deno.env.get("SUPABASE_URL")}/functions/v1/telegram-bot`;
