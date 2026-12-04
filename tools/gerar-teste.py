@@ -212,7 +212,6 @@ troca('<span class="muted small">Renda do mês</span><button class="link num" id
 
 # ---------- mercado: sem foto do cupom (não cabe no armazenamento local) ----------
 troca("""      <label class="campo"><span>Foto do cupom (opcional)</span><input class="in" type="file" id="fx-foto" accept="image/*" capture="environment"></label>\n""", "")
-troca("const foto = $('#fx-foto', sh).files[0];", "const foto = null;")
 
 # ---------- Meta e +: backup no lugar de "Sair" ----------
 ini = s.index('<div class="folha" style="margin-top:28px"><div class="small muted">Conectado como</div>')
@@ -250,7 +249,7 @@ s = s[:ini] + r"""entrarNoApp({ id: 'local', email: 'este celular' }).then(() =>
 """ + s[fim:]
 
 s = s.replace("'ultimaForma'", "'teste_ultimaForma'")
-s = s.replace('</style>', '#fx-qr,#fx-qr-info{display:none}\n</style>', 1)
+s = s.replace('</style>', '#fx-ler,#fx-qr-info{display:none!important}\n</style>', 1)
 assert 'supabase.co' not in s and 'sb_publishable' not in s
 out = raiz / 'teste'; out.mkdir(exist_ok=True)
 (out / 'index.html').write_text(s)

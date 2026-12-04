@@ -900,61 +900,30 @@ function abrirModoMercado(compra, itens) {
 }
 
 
-/* ---------- QR code da NFC-e ---------- */
-let jsQR = null;
-async function carregarJsQR() { if (!jsQR) jsQR = (await import('https://cdn.jsdelivr.net/npm/jsqr@1.4.0/+esm')).default; return jsQR; }
-function lerQR(aoLer) {
-  const tela = document.createElement('div');
-  tela.style.cssText = 'position:fixed;inset:0;z-index:60;background:#000;display:flex;flex-direction:column;align-items:center;justify-content:center;color:#fff';
-  tela.innerHTML = `<video playsinline muted style="width:100%;height:100%;object-fit:cover;position:absolute;inset:0"></video>
-    <div style="position:relative;width:64vw;height:64vw;max-width:300px;max-height:300px;border:3px solid #fff;border-radius:18px;box-shadow:0 0 0 100vmax rgba(0,0,0,.45)"></div>
-    <p style="position:relative;margin:18px 24px 0;text-align:center">Aponte para o QR code da nota fiscal</p>
-    <div style="position:absolute;left:16px;right:16px;bottom:calc(24px + env(safe-area-inset-bottom));display:flex;gap:10px">
-      <label class="btn sec" style="flex:1;display:flex;justify-content:center;align-items:center;background:#fff;color:#1F4D3A">Usar foto<input type="file" accept="image/*" capture="environment" hidden id="qr-foto"></label>
-      <button class="btn sec" id="qr-cancelar" style="flex:1;background:#fff;color:#1F4D3A">Cancelar</button></div>`;
-  document.body.appendChild(tela);
-  const video = tela.querySelector('video'); const cv = document.createElement('canvas'); const ctx = cv.getContext('2d', { willReadFrequently: true });
-  let stream = null, ativo = true;
-  const fechar = () => { ativo = false; stream?.getTracks().forEach(t => t.stop()); tela.remove(); };
-  const achou = txt => { if (!ativo) return; fechar(); vibrar(); aoLer(txt); };
-  tela.querySelector('#qr-cancelar').addEventListener('click', fechar);
-  const decodificar = (img, w, h) => {
-    const fator = Math.min(1, 1000 / Math.max(w, h)); cv.width = Math.round(w * fator); cv.height = Math.round(h * fator);
-    ctx.drawImage(img, 0, 0, cv.width, cv.height);
-    const d = ctx.getImageData(0, 0, cv.width, cv.height);
-    return jsQR(d.data, d.width, d.height, { inversionAttempts: 'attemptBoth' })?.data;
-  };
-  tela.querySelector('#qr-foto').addEventListener('change', async e => {
-    const f = e.target.files[0]; if (!f) return;
-    await carregarJsQR();
-    const img = await createImageBitmap(f);
-    const txt = decodificar(img, img.width, img.height);
-    if (txt) achou(txt); else aviso('Não achei o QR code na foto. Tente mais perto e com luz.');
-  });
-  (async () => {
-    try {
-      await carregarJsQR();
-      stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1280 } }, audio: false });
-      if (!ativo) return stream.getTracks().forEach(t => t.stop());
-      video.srcObject = stream; await video.play();
-      const passo = () => {
-        if (!ativo) return;
-        if (video.readyState >= 2 && video.videoWidth) { const txt = decodificar(video, video.videoWidth, video.videoHeight); if (txt) return achou(txt); }
-        setTimeout(() => requestAnimationFrame(passo), 120);
-      };
-      passo();
-    } catch (e) {
-      tela.querySelector('p').textContent = 'Não consegui abrir a câmera. Toque em "Usar foto" e fotografe o QR code.';
-    }
-  })();
-}
-async function consultarNFCe(url) {
-  if (!/^https?:\/\/[^/]*\.gov\.br\//i.test(url)) return { erro: 'Esse QR code não é de uma nota fiscal' };
+/* ---------- leitura do cupom pela foto (IA) ---------- */
+// reduz a foto para ~1600px em JPEG: legível para a IA e leve para guardar (~250 KB)
+async function reduzirFoto(arq, max = 1600, q = 0.72) {
   try {
-    const { data, error } = await sb.functions.invoke('nfce', { body: { url } });
-    if (error) { let msg = null; try { msg = (await error.context.json()).erro; } catch (_) {} return { erro: msg || 'Não consegui consultar a nota agora' }; }
+    const img = await createImageBitmap(arq);
+    const f = Math.min(1, max / Math.max(img.width, img.height));
+    const cv = document.createElement('canvas'); cv.width = Math.round(img.width * f); cv.height = Math.round(img.height * f);
+    cv.getContext('2d').drawImage(img, 0, 0, cv.width, cv.height);
+    return await new Promise(ok => cv.toBlob(b => ok(b || arq), 'image/jpeg', q));
+  } catch (_) { return arq; }
+}
+const paraBase64 = blob => new Promise((ok, falha) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = falha; r.readAsDataURL(blob); });
+async function lerCupom(blob) {
+  try {
+    const { data, error } = await sb.functions.invoke('cupom', { body: { imagem: await paraBase64(blob), tipo: blob.type || 'image/jpeg' } });
+    if (error) { let msg = null; try { msg = (await error.context.json()).erro; } catch (_) {} return { erro: msg || 'Não consegui ler o cupom agora' }; }
     return data;
-  } catch (e) { return { erro: 'Não consegui consultar a nota agora' }; }
+  } catch (e) { return { erro: 'Não consegui ler o cupom agora' }; }
+}
+async function salvarCupom(compraId, r) {
+  await sb.from('cupom_itens').delete().eq('compra_id', compraId);
+  const { error } = await sb.from('cupom_itens').insert(r.itens.map((i, k) => ({ compra_id: compraId, ordem: k, descricao: i.descricao, quantidade: i.quantidade, unidade: i.unidade || null, valor_unit: i.valor_unit, valor: i.valor })));
+  if (error) throw error;
+  await sb.from('compras').update({ cupom_mercado: r.mercado || null, cupom_total: r.total || null, cupom_desconto: r.desconto || 0 }).eq('id', compraId);
 }
 // liga cada item da lista ao item da nota com mais palavras em comum ("pao forma" ~ "PAO FORMA PULLMAN 480G")
 function casarItens(lista, daNota) {
@@ -976,8 +945,8 @@ function finalizarCompra(compra, itens) {
   const formaPadrao = S.lanc.forma;
   abrirSheet(`
     <h2>Finalizar compra</h2>
-    <button class="btn bloco" id="fx-qr" hidden style="margin:12px 0 6px"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true" style="vertical-align:-4px;margin-right:6px"><path d="M4 9V5a1 1 0 0 1 1-1h4M15 4h4a1 1 0 0 1 1 1v4M20 15v4a1 1 0 0 1-1 1h-4M9 20H5a1 1 0 0 1-1-1v-4M8 12h8"/></svg>Ler QR code da nota</button>
-    <p class="small muted" id="fx-qr-info">Ajuste os valores pelo cupom, se quiser. O total entra como um gasto em Mercado.</p>
+    <label class="btn bloco" id="fx-ler" style="display:flex;justify-content:center;align-items:center;gap:8px;margin:12px 0 6px;box-sizing:border-box;width:100%"><svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>Ler cupom pela foto<input type="file" accept="image/*" capture="environment" hidden id="fx-ler-f"></label>
+    <p class="small muted" id="fx-qr-info">Fotografe o cupom inteiro: preenche o total, a data e os preços. Ou ajuste os valores à mão.</p>
     <div class="lista" style="margin:10px 0">${itens.map(i => `<div class="item"><div class="grow">${esc(i.descricao)}${i.quantidade ? ` <span class="small muted">${esc(i.quantidade)}</span>` : ''}</div>
       <input class="in num fx-v" data-id="${i.id}" inputmode="decimal" style="width:34%;text-align:right" value="${brlCurto(i.valor_real ?? i.valor_previsto)}" aria-label="Valor de ${esc(i.descricao)}"></div>`).join('')}</div>
     <div id="fx-extras"></div>
@@ -991,34 +960,41 @@ function finalizarCompra(compra, itens) {
     </div>`, (sh, fechar) => {
     const somar = () => { const t = [...sh.querySelectorAll('.fx-v')].reduce((a, x) => a + parseValor(x.value), 0); $('#fx-tot', sh).textContent = brl(t); return t; };
     sh.querySelectorAll('.fx-v').forEach(x => x.addEventListener('input', somar)); somar();
-    let nota = null; // itens da NFC-e que não estavam na lista
-    $('#fx-qr', sh).addEventListener('click', () => lerQR(async url => {
-      const info = $('#fx-qr-info', sh); info.textContent = 'Consultando a nota na Fazenda…';
-      const r = await consultarNFCe(url);
-      if (r.erro) { info.textContent = r.erro + '. Ajuste os valores à mão, se preferir.'; return aviso(r.erro); }
+    let nota = null, fotoLida = null; // cupom lido pela IA
+    $('#fx-ler-f', sh).addEventListener('change', async e => {
+      const f = e.target.files[0]; if (!f) return;
+      const info = $('#fx-qr-info', sh); info.textContent = 'Lendo o cupom… (uns 10 a 20 segundos)';
+      $('#fx-ler', sh).style.opacity = '.6';
+      const blob = await reduzirFoto(f);
+      const r = await lerCupom(blob);
+      $('#fx-ler', sh).style.opacity = '';
+      if (r.erro) { info.textContent = r.erro; return aviso(r.erro); }
+      fotoLida = blob;
+      const campoFoto = $('#fx-foto', sh)?.closest('label'); if (campoFoto) campoFoto.hidden = true;
       const usados = casarItens(itens, r.itens);
       for (const [idLista, ni] of usados) { const inp = sh.querySelector(`.fx-v[data-id="${idLista}"]`); if (inp) inp.value = brlCurto(r.itens[ni].valor); }
       const sobra = r.itens.filter((_, k) => ![...usados.values()].includes(k));
-      nota = { ...r, sobra };
+      nota = r;
       if (r.total) $('#fx-cupom', sh).value = brlCurto(r.total);
       if (r.data) $('#fx-data', sh).value = r.data;
       somar();
-      info.innerHTML = `<b>Nota lida${r.emitente ? ': ' + esc(r.emitente) : ''}.</b> ${r.itens.length} itens, total ${brl(r.total)}. ${usados.size} preço${usados.size === 1 ? '' : 's'} da sua lista atualizado${usados.size === 1 ? '' : 's'}.`;
-      $('#fx-extras', sh).innerHTML = sobra.length ? `<div class="secao-t">Na nota, fora da lista</div>
+      const soma = r.itens.reduce((a, i) => a + i.valor, 0);
+      const confere = Math.abs(soma - (r.desconto || 0) - r.total) < 0.05;
+      info.innerHTML = `<b>Cupom lido${r.mercado ? ': ' + esc(r.mercado) : ''}.</b> ${r.itens.length} itens, total ${brl(r.total)}. ${usados.size} preço${usados.size === 1 ? '' : 's'} da sua lista atualizado${usados.size === 1 ? '' : 's'}.${confere ? '' : ' <span class="estouro-t">A soma dos itens não bate com o total: confira.</span>'}`;
+      $('#fx-extras', sh).innerHTML = sobra.length ? `<div class="secao-t">No cupom, fora da lista</div>
         <div class="lista" style="margin-bottom:10px">${sobra.map(i => `<div class="item small"><div class="grow">${esc(i.descricao)} <span class="muted">${String(i.quantidade).replace('.', ',')}</span></div><div class="num">${brl(i.valor)}</div></div>`).join('')}</div>
-        <p class="small muted" style="margin:-4px 2px 12px">Esses itens entram no histórico desta compra.</p>` : '';
+        <p class="small muted" style="margin:-4px 2px 12px">O cupom inteiro fica guardado no histórico desta compra.</p>` : '';
       vibrar();
-    }));
+    });
     $('#fx-ok', sh).addEventListener('click', async () => {
       const btn = $('#fx-ok', sh); btn.disabled = true; btn.textContent = 'Salvando…';
       try {
         const totalItens = somar(); const cupom = parseValor($('#fx-cupom', sh).value);
         const total = cupom > 0 ? cupom : totalItens;
         if (total <= 0) { btn.disabled = false; btn.textContent = 'Fechar compra e lançar gasto'; return aviso('O total está zerado'); }
-        let cupom_path = null; const foto = $('#fx-foto', sh).files[0];
+        let cupom_path = null; const fotoOrig = $('#fx-foto', sh)?.files[0]; const foto = fotoLida || (fotoOrig ? await reduzirFoto(fotoOrig) : null);
         if (foto) {
-          const ext = (foto.name.split('.').pop() || 'jpg').toLowerCase();
-          cupom_path = `${S.user.id}/${compra.id}-${Date.now()}.${ext}`;
+          cupom_path = `${S.user.id}/${compra.id}-${Date.now()}.jpg`;
           const up = await sb.storage.from('cupons').upload(cupom_path, foto, { contentType: foto.type || 'image/jpeg' });
           if (up.error) throw up.error;
         }
@@ -1027,13 +1003,10 @@ function finalizarCompra(compra, itens) {
           await sb.from('compra_itens').update({ valor_real: v }).eq('id', it.id);
           if (it.item_id && v > 0) await sb.from('itens_catalogo').update({ ultimo_valor: v }).eq('id', it.item_id);
         }
-        if (nota?.sobra?.length) {
-          const { error: e0 } = await sb.from('compra_itens').insert(nota.sobra.map(i => ({ compra_id: compra.id, descricao: i.descricao, quantidade: String(i.quantidade).replace('.', ','), valor_real: i.valor, marcado: true })));
-          if (e0) throw e0;
-        }
+        if (nota) await salvarCupom(compra.id, nota);
         const data = $('#fx-data', sh).value;
-        const nItens = itens.length + (nota?.sobra?.length || 0);
-        const { error: e1 } = await sb.from('lancamentos').insert({ data, valor: total, categoria_id: catMercado.id, forma_id: Number($('#fx-forma', sh).value), obs: `Compra de mercado (${nItens} itens)${nota ? ' · NFC-e' : ''}`, compra_id: compra.id });
+        const nItens = nota ? nota.itens.length : itens.length;
+        const { error: e1 } = await sb.from('lancamentos').insert({ data, valor: total, categoria_id: catMercado.id, forma_id: Number($('#fx-forma', sh).value), obs: `Compra de mercado${nota?.mercado ? ' ' + nota.mercado : ''} (${nItens} itens)`, compra_id: compra.id });
         if (e1) throw e1;
         const { error: e2 } = await sb.from('compras').update({ status: 'fechada', fechada_em: new Date().toISOString(), cupom_path }).eq('id', compra.id);
         if (e2) throw e2;
@@ -1044,12 +1017,22 @@ function finalizarCompra(compra, itens) {
 }
 
 async function verCompra(h) {
-  const { data: its } = await sb.from('compra_itens').select('*').eq('compra_id', h.id).order('id');
+  const [{ data: its }, { data: cup }, { data: cp }] = await Promise.all([
+    sb.from('compra_itens').select('*').eq('compra_id', h.id).order('id'),
+    sb.from('cupom_itens').select('*').eq('compra_id', h.id).order('ordem'),
+    sb.from('compras').select('cupom_mercado,cupom_desconto').eq('id', h.id).maybeSingle(),
+  ]);
   let foto = '';
   if (h.cupom_path) { const { data } = await sb.storage.from('cupons').createSignedUrl(h.cupom_path, 300); if (data?.signedUrl) foto = data.signedUrl; }
   const prevT = (its || []).reduce((a, i) => a + Number(i.valor_previsto || 0), 0);
   abrirSheet(`
     <h2>Compra de ${h.data ? dataCurta(h.data) + '/' + h.data.slice(0, 4) : ''}</h2>
+    ${cup?.length ? `<div class="secao-t">Cupom${cp?.cupom_mercado ? ' · ' + esc(cp.cupom_mercado) : ''} <span class="muted small">${cup.length} itens</span></div>
+    <div class="lista">${cup.map(i => `<div class="item"><div class="grow">${esc(i.descricao)}
+      <div class="small muted">${String(Number(i.quantidade)).replace('.', ',')}${i.unidade ? ' ' + esc(i.unidade) : ''}${i.valor_unit && Number(i.quantidade) !== 1 ? ' × ' + brl(i.valor_unit) : ''}</div></div>
+      <div class="num">${brl(i.valor)}</div></div>`).join('')}</div>
+    ${Number(cp?.cupom_desconto) > 0 ? `<div class="row between small" style="margin:6px 2px"><span class="muted">Desconto</span><span class="num ok-t">−${brl(cp.cupom_desconto)}</span></div>` : ''}
+    <div class="secao-t">Sua lista</div>` : (foto ? `<button class="btn bloco" id="ler-hist" style="margin-top:12px">Ler itens do cupom</button><p class="small muted" id="ler-hist-i" style="margin:6px 2px 0">Lê a foto guardada e mostra os itens e preços do cupom.</p>` : '')}
     <div class="lista" style="margin-top:12px">${(its || []).map(i => {
       const p = Number(i.valor_previsto || 0), r = i.valor_real != null ? Number(i.valor_real) : null;
       return `<div class="item"><div class="grow">${esc(i.descricao)}${i.quantidade ? ` <span class="small muted">${esc(i.quantidade)}</span>` : ''}
@@ -1062,6 +1045,16 @@ async function verCompra(h) {
     </div>
     ${foto ? `<a class="btn sec bloco" style="display:block;text-align:center;margin-top:12px;text-decoration:none" href="${foto}" target="_blank" rel="noopener">Ver foto do cupom</a>` : ''}
     <button class="btn bloco" id="repetir" style="margin-top:12px">Pôr estes itens na lista atual</button>`, (sh, fechar) => {
+    $('#ler-hist', sh)?.addEventListener('click', async () => {
+      const b = $('#ler-hist', sh); b.disabled = true; b.textContent = 'Lendo o cupom…';
+      try {
+        const blob = await reduzirFoto(await (await fetch(foto)).blob());
+        const r = await lerCupom(blob);
+        if (r.erro) { b.disabled = false; b.textContent = 'Ler itens do cupom'; return aviso(r.erro); }
+        await salvarCupom(h.id, r);
+        fechar(); vibrar(); verCompra(h);
+      } catch (e) { b.disabled = false; b.textContent = 'Ler itens do cupom'; erro(e); }
+    });
     $('#repetir', sh).addEventListener('click', async () => {
       const atual = await compraAberta();
       const { error } = await sb.from('compra_itens').insert((its || []).map(i => ({ compra_id: atual.id, item_id: i.item_id, descricao: i.descricao, quantidade: i.quantidade, valor_previsto: i.valor_real ?? i.valor_previsto })));
