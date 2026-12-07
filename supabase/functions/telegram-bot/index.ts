@@ -233,7 +233,9 @@ async function executar(nome: string, inp: any, ctx: Ctx): Promise<unknown> {
 /* ---------------- memória curta da conversa ---------------- */
 async function historico() {
   // cada mensagem leva data e hora, para o robô saber o que foi hoje e o que foi em outro dia
-  const { data } = await sb.from("telegram_mensagens").select("papel,texto,criado_em").order("id", { ascending: false }).limit(12);
+  // só as últimas 24 h: assunto antigo não volta à conversa
+  const desde = new Date(Date.now() - 24 * 3600e3).toISOString();
+  const { data } = await sb.from("telegram_mensagens").select("papel,texto,criado_em").gte("criado_em", desde).order("id", { ascending: false }).limit(12);
   const quando = (iso: string) => new Date(iso).toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
   const msgs = (data ?? []).reverse().map((m) => ({ role: m.papel, content: `[${quando(m.criado_em)}] ${m.texto}` }));
   while (msgs.length && msgs[0].role !== "user") msgs.shift();
@@ -266,7 +268,8 @@ Regras:
 - Se não estiver claro a qual lançamento ele se refere, pergunte citando as opções (valor · categoria · data) antes de mexer.
 - Para registrar o gasto de hoje, use sempre registrar_gasto; não mude a data de um lançamento antigo para "reaproveitá-lo".
 - Ao corrigir, diga o antes e o depois em uma linha.
-- Não comece a resposta com [data hora]; isso é só do histórico.`;
+- Não comece a resposta com [data hora]; isso é só do histórico.
+- Não retome assuntos antigos nem peça desculpas por conversas passadas sem o Gerson perguntar.`;
   const msgs: any[] = [...(await historico()), { role: "user", content: texto }];
   const tools = ferramentas(cats, formas);
   for (let i = 0; i < 6; i++) {
