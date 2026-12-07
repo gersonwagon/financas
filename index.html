@@ -782,6 +782,7 @@ async function renderContas() {
     <div class="topo"><h1>DRE</h1>${navMes('mesContas')}</div>
     <div class="folha">
       <div class="row between"><span class="muted small">Renda do mês${RD.length > 1 ? ` <span class="small">(${RD.length} fontes)</span>` : ''}</span><button class="link num" id="ed-renda">${brl(renda)}</button></div>
+      <div class="row" style="justify-content:flex-end;margin-top:6px"><button class="chip" id="add-renda" style="min-height:36px">+ Adicionar renda</button></div>
       <div class="resumo-contas">
         <div class="muted small">Contas (fixas + variáveis)</div>
         <div class="row between" style="align-items:baseline"><span class="grande num">${brl(contasFV)}</span>
@@ -804,6 +805,7 @@ async function renderContas() {
   el.querySelectorAll('[data-conta]').forEach(b => b.addEventListener('click', () => editarConta(JSON.parse(b.dataset.conta), m)));
   $('#nova-conta', el).addEventListener('click', () => editarConta(null, m));
   $('#ed-renda', el).addEventListener('click', () => abrirRendas(m, () => renderContas().catch(erro)));
+  $('#add-renda', el).addEventListener('click', () => editarRenda(null, m, () => renderContas().catch(erro)));
 }
 
 /* ---------- rendas do mês (várias fontes; a soma é a renda) ---------- */
