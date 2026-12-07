@@ -759,10 +759,14 @@ async function renderContas() {
 
   if (!C.length) {
     el.innerHTML = `<div class="topo"><h1>DRE</h1>${navMes('mesContas')}</div>
+      <div class="folha" style="margin-bottom:12px"><div class="row between"><span class="muted small">Renda do mês</span><button class="link num" id="ed-renda">${brl(renda)}</button></div>
+      <div class="row" style="justify-content:flex-end;margin-top:6px"><button class="chip" id="add-renda" style="min-height:36px">+ Adicionar renda</button></div></div>
       <div class="folha vazio"><p>Este mês ainda não tem contas.</p>
       <button class="btn" id="gerar-contas">Criar contas a partir de ${esc(rotuloMes(somaMes(m, -1)))}</button></div>`;
     ligarNavMes(el, 'mesContas', renderContas);
     $('#gerar-contas', el).addEventListener('click', () => gerarContas(m));
+    $('#ed-renda', el).addEventListener('click', () => abrirRendas(m, () => renderContas().catch(erro)));
+    $('#add-renda', el).addEventListener('click', () => editarRenda(null, m, () => renderContas().catch(erro)));
     return;
   }
 
