@@ -883,9 +883,11 @@ async function gerarContas(m) {
   // rendas que repetem todo mês vêm junto
   const [{ data: rAnt }, { data: rJa }] = await Promise.all([
     sb.from('rendas').select('descricao,valor,ordem').eq('mes', mesISO(ant.y, ant.m)).eq('fixa', true),
-    sb.from('rendas').select('id').eq('mes', mi).limit(1),
+    sb.from('rendas').select('descricao').eq('mes', mi),
   ]);
-  if (rAnt?.length && !rJa?.length) await sb.from('rendas').insert(rAnt.map(x => ({ ...x, mes: mi, fixa: true })));
+  const ja = new Set((rJa || []).map(x => x.descricao.toLowerCase()));
+  const novas = (rAnt || []).filter(x => !ja.has(x.descricao.toLowerCase()));
+  if (novas.length) await sb.from('rendas').insert(novas.map(x => ({ ...x, mes: mi, fixa: true })));
   await sincronizarRenda(mi);
   aviso('Contas criadas. Ajuste os valores do mês.'); renderContas().catch(erro);
 }
