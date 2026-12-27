@@ -212,6 +212,7 @@ nav.abas button[aria-current="page"] svg{background:var(--tinta);color:#fff;bord
 .parc-res{font-size:.92rem;color:var(--suave)}
 .parc-res b{color:var(--tinta)}
 .tag.pc{margin-left:4px;vertical-align:1px}
+.faixa-caixa{display:flex;align-items:center;gap:10px;margin:34px 0 14px;padding:14px 16px;border-radius:14px;background:var(--tinta);color:#fff;font-weight:800;font-size:1.15rem;letter-spacing:.12em}
 .sheet{position:relative;overscroll-behavior:contain}
 .sheet > h2:first-of-type{padding-right:52px}
 .sheet .pega-area{display:block;width:100%;height:28px;margin:-16px 0 4px;border:0;background:none;padding:12px 0 0;touch-action:none}
@@ -1315,7 +1316,8 @@ async function renderRelatorios() {
         <span><span class="muted">Menor</span><br><b class="num">${menor ? brl(menor.v) : '—'}</b> <span class="muted">${menor ? menor.rot : ''}</span></span>
       </div>
       <p class="small muted" style="margin:8px 0 0">A linha tracejada é a média dos meses fechados${ehAtual ? ' (o mês atual fica fora da média)' : ''}.</p>
-    </div>`;
+    </div>
+    <div id="caixa-sec"></div>`;
 
   if (ptsTot.length) ligarGrafico(el, 'tot', ptsTot, '#info-tot');
   ligarGrafico(el, 'cat', ptsCat, '#info-cat');
@@ -1324,6 +1326,56 @@ async function renderRelatorios() {
   $('#ate-hoje', el)?.addEventListener('click', () => { R.ateHoje = !R.ateHoje; renderRelatorios().catch(erro); });
   el.querySelectorAll('[data-relcat]').forEach(bt => bt.addEventListener('click', () => { R.cat = Number(bt.dataset.relcat); renderRelatorios().catch(erro); }));
   $('#rel-atualizar', el).addEventListener('click', () => { S.relCache = null; renderRelatorios().catch(erro); });
+  renderCaixa($('#caixa-sec', el)).catch(erro);
+}
+
+/* ---------- CAIXA: guardado pela DRE (desde jan/2027, contas pagas) × saldo real ---------- */
+const CAIXAS = [
+  { id: 'curto', nome: 'Investimento curto prazo', re: /curto\s*prazo/i },
+  { id: 'medio', nome: 'Investimento médio prazo', re: /m[eé]dio\s*prazo/i },
+  { id: 'longo', nome: 'Investimento longo prazo', re: /longo\s*prazo/i },
+];
+const CAIXA_DESDE = '2027-01-01';
+async function renderCaixa(box) {
+  if (!box) return;
+  const [{ data: inv }, { data: sal }] = await Promise.all([
+    sb.from('contas_mes').select('nome,valor,pago,mes').eq('grupo', 'investimento').gte('mes', CAIXA_DESDE),
+    sb.from('caixa_saldos').select('*'),
+  ]);
+  const guard = {}; CAIXAS.forEach(c => guard[c.id] = 0);
+  (inv || []).forEach(x => { if (!x.pago) return; const c = CAIXAS.find(c => c.re.test(x.nome)); if (c) guard[c.id] += Number(x.valor); });
+  const real = {}; (sal || []).forEach(x => real[x.caixa] = x);
+  const totG = CAIXAS.reduce((a, c) => a + guard[c.id], 0);
+  const temReal = CAIXAS.some(c => real[c.id]);
+  const totR = CAIXAS.reduce((a, c) => a + Number(real[c.id]?.valor || 0), 0);
+  const dif = (r, g) => { const d = Math.round((r - g) * 100) / 100; return `<span class="num ${d < 0 ? 'estouro-t' : 'ok-t'}">${d > 0 ? '+' : d < 0 ? '−' : ''}${brl(Math.abs(d))}</span>`; };
+  box.innerHTML = `
+    <div class="faixa-caixa"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 10h18L12 4zM5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18"/></svg>CAIXA</div>
+    ${CAIXAS.map(c => `<div class="folha" style="margin-bottom:10px">
+      <div style="font-weight:600;margin-bottom:6px">${c.nome}</div>
+      <div class="row between"><span class="small muted">Guardado</span><span class="num" style="font-size:1.25rem;font-weight:700">${brl(guard[c.id])}</span></div>
+      <div class="row between" style="margin-top:6px"><label class="small muted" for="cx-${c.id}">Na conta</label>
+        <input class="in num" id="cx-${c.id}" data-cx="${c.id}" inputmode="decimal" placeholder="digite o saldo" style="width:150px;text-align:right" value="${real[c.id] ? brlCurto(real[c.id].valor) : ''}"></div>
+      <div class="row between small" style="margin-top:4px"><span class="muted" id="cxd-${c.id}">${real[c.id] ? 'Atualizado em ' + dataCurta(real[c.id].atualizado_em.slice(0, 10)) : ''}</span><span id="cxv-${c.id}">${real[c.id] ? dif(Number(real[c.id].valor), guard[c.id]) : ''}</span></div>
+    </div>`).join('')}
+    <div class="folha" style="background:transparent">
+      <div class="row between"><b>Total guardado</b><b class="num">${brl(totG)}</b></div>
+      <div class="row between" style="margin-top:4px"><span class="muted">Total na conta</span><span class="num">${temReal ? brl(totR) : '—'}</span></div>
+    </div>
+    <p class="small muted" style="margin:4px 2px 0">Guardado: soma das contas de investimento pagas no DRE desde janeiro de 2027.</p>`;
+  box.querySelectorAll('[data-cx]').forEach(inp => {
+    const salvar = async () => {
+      const id = inp.dataset.cx; const txt = inp.value.trim();
+      if (!txt) return;
+      const valor = parseValor(txt);
+      if (real[id] && Number(real[id].valor) === valor) return;
+      const { error } = await sb.from('caixa_saldos').upsert({ user_id: S.user.id, caixa: id, valor, atualizado_em: new Date().toISOString() }, { onConflict: 'user_id,caixa' });
+      if (error) return erro(error);
+      aviso('Saldo salvo'); renderCaixa(box).catch(erro);
+    };
+    inp.addEventListener('change', salvar);
+    inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
+  });
 }
 
 /* ================= METAS (e ajustes) ================= */
