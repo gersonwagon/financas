@@ -1,6 +1,6 @@
 // Entrega os dados do app para a planilha do Google (Apps Script), uma vez por dia.
 // Sem senha guardada: o Apps Script manda um token de identidade do Google, que é
-// conferido no próprio Google; só o e-mail em PLANILHA_EMAIL é aceito.
+// conferido no próprio Google; só o e-mail autorizado (app_config) é aceito.
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const json = (o: unknown, status = 200) => new Response(JSON.stringify(o), { status, headers: { "content-type": "application/json" } });
@@ -10,7 +10,10 @@ function chaveServidor() {
 }
 
 Deno.serve(async (req) => {
-  const permitido = (Deno.env.get("PLANILHA_EMAIL") ?? "").trim().toLowerCase();
+  const sb = createClient(Deno.env.get("SUPABASE_URL")!, chaveServidor(), { auth: { persistSession: false } });
+  // e-mail autorizado: variável PLANILHA_EMAIL ou, se não houver, a tabela protegida app_config
+  let permitido = (Deno.env.get("PLANILHA_EMAIL") ?? "").trim().toLowerCase();
+  if (!permitido) { const { data } = await sb.from("app_config").select("valor").eq("chave", "planilha_email").maybeSingle(); permitido = (data?.valor ?? "").trim().toLowerCase(); }
   const dono = Deno.env.get("APP_OWNER_UID") ?? "";
   if (!permitido || !dono) return json({ erro: "função não configurada" }, 500);
   const token = (req.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "");
@@ -21,7 +24,6 @@ Deno.serve(async (req) => {
     return json({ erro: "não autorizado" }, 403);
   }
 
-  const sb = createClient(Deno.env.get("SUPABASE_URL")!, chaveServidor(), { auth: { persistSession: false } });
   const tudo = async (tabela: string, cols: string, ordem: string[]) => {
     const linhas: any[] = [];
     for (let de = 0; ; de += 1000) {
