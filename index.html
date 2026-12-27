@@ -1332,8 +1332,8 @@ async function renderRelatorios() {
 /* ---------- CAIXA: guardado pela DRE (desde jan/2027, contas pagas) × saldo real ---------- */
 const CAIXAS = [
   { id: 'curto', nome: 'Investimento curto prazo', re: /curto\s*prazo/i },
-  { id: 'medio', nome: 'Investimento médio prazo', re: /m[eé]dio\s*prazo/i },
-  { id: 'longo', nome: 'Investimento longo prazo', re: /longo\s*prazo/i },
+  { id: 'medio', nome: 'Investimento médio prazo', meta: '2029', re: /m[eé]dio\s*prazo/i },
+  { id: 'longo', nome: 'Investimento longo prazo', meta: '2050 (obj. 1M)', re: /longo\s*prazo/i },
 ];
 const CAIXA_DESDE = '2027-01-01';
 async function renderCaixa(box) {
@@ -1352,7 +1352,7 @@ async function renderCaixa(box) {
   box.innerHTML = `
     <div class="faixa-caixa"><svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M3 10h18L12 4zM5 10v8M9.5 10v8M14.5 10v8M19 10v8M3 20h18"/></svg>CAIXA</div>
     ${CAIXAS.map(c => `<div class="folha" style="margin-bottom:10px">
-      <div style="font-weight:600;margin-bottom:6px">${c.nome}</div>
+      <div style="font-weight:600;margin-bottom:6px">${c.nome}${c.meta ? ` <span class="muted" style="font-weight:500">· ${c.meta}</span>` : ''}</div>
       <div class="row between"><span class="small muted">Guardado</span><span class="num" style="font-size:1.25rem;font-weight:700">${brl(guard[c.id])}</span></div>
       <div class="row between" style="margin-top:6px"><label class="small muted" for="cx-${c.id}">Na conta</label>
         <input class="in num" id="cx-${c.id}" data-cx="${c.id}" inputmode="decimal" placeholder="digite o saldo" style="width:150px;text-align:right" value="${real[c.id] ? brlCurto(real[c.id].valor) : ''}"></div>
