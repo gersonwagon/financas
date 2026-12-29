@@ -157,6 +157,13 @@ input.in:focus,select.in:focus,textarea.in:focus{border-color:var(--acento);outl
 .pago-btn[aria-pressed="true"]{background:var(--ok);border-color:var(--ok)}
 .conta-pago .nome{color:var(--suave)}
 .tag{font-size:.75rem;border-radius:6px;padding:2px 7px;background:var(--tag-fundo);color:var(--acento);font-weight:600}
+.offline{display:flex;align-items:center;gap:10px;background:var(--alerta-fundo);color:var(--alerta-texto);border-radius:12px;padding:10px 12px;margin-bottom:12px;font-size:.88rem}
+.offline.hidden{display:none}
+.offline svg{width:20px;height:20px;stroke:currentColor;fill:none;stroke-width:2;flex:none}
+.offline b{font-weight:600}
+.tag.pend{background:var(--alerta-fundo);color:var(--alerta-texto)}
+.fila{display:flex;justify-content:space-between;align-items:center;border:1.5px dashed var(--alerta-texto);border-radius:12px;padding:10px 12px;margin:0 0 12px;font-size:.9rem;color:var(--alerta-texto);width:100%;background:none;text-align:left}
+.carimbo.guardado{color:#F4C95D;border-color:#F4C95D}
 .tag.vence{background:var(--alerta-fundo);color:var(--alerta-texto)}
 .tag.atraso{background:var(--estouro-fundo);color:var(--estouro)}
 
@@ -241,6 +248,7 @@ nav.abas button[aria-current="page"] svg{background:var(--tinta);color:#fff;bord
   </section>
 
   <main id="tela-app" class="hidden">
+    <div class="offline hidden" id="faixa-off" role="status"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 8.8a15 15 0 0 1 4.2-2.6M22 8.8a15 15 0 0 0-9.6-3.7M5 12.5a10 10 0 0 1 3-1.9M19 12.5a10 10 0 0 0-4.3-2.3M8.5 16a5 5 0 0 1 7 0M12 20h.01M3 3l18 18"/></svg><span><b>Sem internet</b></span></div>
     <section id="v-lancar"></section>
     <section id="v-mes" class="hidden"></section>
     <section id="v-contas" class="hidden"></section>
@@ -261,12 +269,113 @@ nav.abas button[aria-current="page"] svg{background:var(--tinta);color:#fff;bord
   </div>
 </nav>
 
+<script>
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
 <script type="module">
 import { createClient } from 'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/+esm';
 
 const SUPABASE_URL = 'https://mslsicszlhsnpxtuvqng.supabase.co';
 const SUPABASE_KEY = 'sb_publishable_7YirVAYcO7yn7xAKa9O6xg_ULeDdwss'; // chave pública; o acesso é protegido por login + RLS
-const sb = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
+const sbReal = createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true } });
+
+/* ---------- sem internet ----------
+   Leituras: guarda a última resposta de cada consulta e a usa quando não há rede.
+   Gastos lançados sem rede vão para uma fila no celular e são enviados quando a rede volta
+   (cliente_id único evita duplicar). As demais alterações pedem internet. */
+const OFF = { cache: {}, fila: [], semRede: !navigator.onLine };
+try { OFF.cache = JSON.parse(localStorage.getItem('off_cache') || '{}'); } catch (_) {}
+try { OFF.fila = JSON.parse(localStorage.getItem('off_fila') || '[]'); } catch (_) {}
+const gravarOff = () => {
+  try { localStorage.setItem('off_fila', JSON.stringify(OFF.fila)); } catch (_) {}
+  try { localStorage.setItem('off_cache', JSON.stringify(OFF.cache)); } catch (_) {
+    OFF.cache = {}; try { localStorage.setItem('off_cache', '{}'); } catch (__) {}
+  }
+};
+const ehErroRede = e => !navigator.onLine || /fetch|network|load failed|timed? ?out|abort/i.test(String(e?.message || e || ''));
+function marcarRede(ok) {
+  if (ok) { OFF.semRede = false; localStorage.setItem('off_ultima', new Date().toISOString()); } else OFF.semRede = true;
+  atualizarFaixaOff();
+}
+function atualizarFaixaOff() {
+  const f = document.getElementById('faixa-off'); if (!f) return;
+  f.classList.toggle('hidden', !OFF.semRede);
+  const u = localStorage.getItem('off_ultima');
+  if (u) { const d = new Date(u), h = new Date(); const dia = d.toDateString() === h.toDateString() ? 'hoje' : `${pad(d.getDate())}/${pad(d.getMonth() + 1)}`;
+    f.querySelector('span').innerHTML = `<b>Sem internet</b> · dados de ${dia}, ${pad(d.getHours())}:${pad(d.getMinutes())}`; }
+}
+function filtrarComo(linhas, chamadas) {
+  let r = linhas.slice();
+  for (const [m, a] of chamadas) {
+    if (m === 'eq') r = r.filter(x => x[a[0]] == a[1]); else if (m === 'neq') r = r.filter(x => x[a[0]] != a[1]);
+    else if (m === 'gte') r = r.filter(x => x[a[0]] >= a[1]); else if (m === 'lte') r = r.filter(x => x[a[0]] <= a[1]);
+    else if (m === 'in') r = r.filter(x => a[1].includes(x[a[0]]));
+  }
+  return r;
+}
+function consultaOff(tabela) {
+  const ch = [];
+  const exec = async () => {
+    const escrita = ch.find(([m]) => ['insert', 'update', 'upsert', 'delete'].includes(m));
+    const unico = ch.some(([m]) => m === 'single' || m === 'maybeSingle');
+    const chave = tabela + JSON.stringify(ch);
+    if (navigator.onLine) {
+      let res;
+      try { let q = sbReal.from(tabela); for (const [m, a] of ch) q = q[m](...a); res = await q; }
+      catch (e) { res = { data: null, error: e }; }
+      if (!res.error || !ehErroRede(res.error)) {
+        marcarRede(true);
+        if (!escrita && !res.error) { const t = JSON.stringify(res.data); if (t.length < 400000) { OFF.cache[chave] = res.data; gravarOff(); } }
+        if (!escrita && tabela === 'lancamentos' && OFF.fila.length && Array.isArray(res.data)) return { ...res, data: juntarFila(res.data) };
+        return res;
+      }
+    }
+    marcarRede(false);
+    if (!escrita) {
+      let d = OFF.cache[chave];
+      if (tabela === 'lancamentos' && !unico) d = juntarFila(d || []);
+      return { data: d ?? (unico ? null : []), error: null, offline: true };
+    }
+    if (tabela === 'lancamentos' && escrita[0] === 'insert') {
+      const linhas = (Array.isArray(escrita[1][0]) ? escrita[1][0] : [escrita[1][0]]).map(l => ({
+        ...l, cliente_id: crypto.randomUUID?.() || String(Date.now()) + Math.random(), criado_em: new Date().toISOString() }));
+      OFF.fila.push(...linhas); gravarOff();
+      return { data: null, error: null, guardado: true };
+    }
+    return { data: null, error: { message: 'sem internet. Sem conexão, só dá para lançar gastos' } };
+  };
+  function juntarFila(dados) {
+    const pend = filtrarComo(OFF.fila, ch).map((l, i) => ({ ...l, id: -1 - i, pendente: true }));
+    if (!pend.length) return dados;
+    const ord = ch.find(([m]) => m === 'order');
+    const r = [...pend, ...dados];
+    if (ord) { const [c, o] = ord[1]; const asc = o?.ascending !== false; r.sort((a, b) => (a[c] > b[c] ? 1 : a[c] < b[c] ? -1 : 0) * (asc ? 1 : -1)); }
+    return r;
+  }
+  const px = new Proxy({}, { get(_, p) {
+    if (p === 'then') return (ok, falha) => exec().then(ok, falha);
+    return (...a) => { ch.push([p, a]); return px; };
+  } });
+  return px;
+}
+let enviandoFila = false;
+async function enviarFila() {
+  if (enviandoFila || !OFF.fila.length || !navigator.onLine) return;
+  enviandoFila = true;
+  try {
+    const lote = OFF.fila.slice();
+    const { error } = await sbReal.from('lancamentos').upsert(lote, { onConflict: 'cliente_id', ignoreDuplicates: true });
+    if (error) { if (ehErroRede(error)) marcarRede(false); return; }
+    const ids = new Set(lote.map(l => l.cliente_id));
+    OFF.fila = OFF.fila.filter(l => !ids.has(l.cliente_id)); gravarOff(); marcarRede(true);
+    aviso(`Internet de volta · ${lote.length} lançamento${lote.length > 1 ? 's' : ''} enviado${lote.length > 1 ? 's' : ''}`);
+    if (S.user && RENDER[S.view]) RENDER[S.view]().catch(() => {});
+  } finally { enviandoFila = false; }
+}
+window.addEventListener('online', () => { enviarFila(); });
+window.addEventListener('offline', () => marcarRede(false));
+setInterval(enviarFila, 30000);
+const sb = { from: consultaOff, auth: sbReal.auth, storage: sbReal.storage, functions: sbReal.functions };
 
 /* ---------- utilidades ---------- */
 ['gesturestart', 'gesturechange'].forEach(ev => document.addEventListener(ev, e => e.preventDefault(), { passive: false }));
@@ -456,6 +565,7 @@ async function renderLancar() {
     </div>
     <button class="btn bloco" id="l-salvar" style="margin-top:14px">Lançar gasto</button>
     <div class="secao-t" style="margin-top:24px">Últimos lançamentos</div>
+    ${OFF.fila.length ? `<button type="button" class="fila" id="fila-env"><span>${OFF.fila.length} lançamento${OFF.fila.length > 1 ? 's' : ''} esperando internet</span><b aria-hidden="true">⟳</b></button>` : ''}
     <div class="lista">${(recentes || []).map(itemLanc).join('') || '<div class="vazio">Nenhum lançamento ainda.</div>'}</div>`;
 
   const atualizaValor = () => { $('.valor-grande', el).innerHTML = `<span class="rs">R$</span>${brlCurto(L.cent / 100)}`; };
@@ -501,6 +611,7 @@ async function renderLancar() {
   $('#l-data', el).addEventListener('change', e => { L.data = e.target.value; mostrarMetaCategoria(); desenhaParc(); });
   $('#l-obs', el).addEventListener('input', e => { L.obs = e.target.value; });
   $('#l-salvar', el).addEventListener('click', salvarLanc);
+  $('#fila-env', el)?.addEventListener('click', () => { navigator.onLine ? enviarFila() : aviso('Ainda sem internet'); });
   ligarItensLanc(el, renderLancar);
   mostrarMetaCategoria();
 }
@@ -538,7 +649,7 @@ async function salvarLanc() {
         parc_grupo: grupo, parc_n: i + 1, parc_total: vals.length, parc_compra: L.data, parc_valor_total: vals.reduce((a, v) => a + v, 0) / 100 };
     });
   }
-  const { error } = await sb.from('lancamentos').insert(linhas);
+  const { error, guardado } = await sb.from('lancamentos').insert(linhas);
   btn.disabled = false;
   if (error) return erro(error);
   const nP = L.parc ? linhas.length : 0, valor = nP ? linhas[0].parc_valor_total : linhas[0].valor, cat = L.cat, forma = L.forma;
@@ -551,8 +662,8 @@ async function salvarLanc() {
   const c = $('.canhoto');
   if (c) {
     $('.valor-grande', c).innerHTML = `<span class="rs">R$</span>${brlCurto(valor)}`;
-    $('#meta-linha', c).textContent = `${catNome(cat)} · ${formaNome(forma)}${nP ? ` · ${nP}x de ${brl(linhas[nP - 1].valor)} até ${NOMES_MES[Number(linhas[nP - 1].data.slice(5, 7)) - 1].slice(0, 3)}/${linhas[nP - 1].data.slice(2, 4)}` : ''}`;
-    c.insertAdjacentHTML('beforeend', '<div class="carimbo">LANÇADO</div>');
+    $('#meta-linha', c).textContent = `${catNome(cat)} · ${formaNome(forma)}${guardado ? ' · envia quando a internet voltar' : ''}${nP ? ` · ${nP}x de ${brl(linhas[nP - 1].valor)} até ${NOMES_MES[Number(linhas[nP - 1].data.slice(5, 7)) - 1].slice(0, 3)}/${linhas[nP - 1].data.slice(2, 4)}` : ''}`;
+    c.insertAdjacentHTML('beforeend', guardado ? '<div class="carimbo guardado">GUARDADO</div>' : '<div class="carimbo">LANÇADO</div>');
     setTimeout(() => { if (S.lanc.cent === 0 && !S.lanc.cat) { $('.carimbo', c)?.remove(); $('.valor-grande', c).innerHTML = '<span class="rs">R$</span>0,00'; mostrarMetaCategoria(); } }, 1400);
   }
   atualizarUso().catch(() => {});
@@ -568,7 +679,7 @@ function itemLanc(l) {
   return `<div class="desliza" data-lanc='${esc(JSON.stringify(l))}'>
     <div class="acoes"><button type="button" class="ed">Editar</button><button type="button" class="ex">Excluir</button></div>
     <div class="item toque">${catIc(l.categoria_id)}
-    <div class="grow"><div>${esc(catNome(l.categoria_id))}${l.parc_total ? ` <span class="tag pc">${l.parc_n}/${l.parc_total}</span>` : ''}${l.obs ? ` <span class="muted small">· ${esc(l.obs)}</span>` : ''}</div>
+    <div class="grow"><div>${esc(catNome(l.categoria_id))}${l.pendente ? ' <span class="tag pend">pendente</span>' : ''}${l.parc_total ? ` <span class="tag pc">${l.parc_n}/${l.parc_total}</span>` : ''}${l.obs ? ` <span class="muted small">· ${esc(l.obs)}</span>` : ''}</div>
     <div class="muted small">${dataCurta(l.data)} · ${esc(formaNome(l.forma_id))}</div></div>
     <div class="num" style="font-weight:600">${brl(l.valor)}</div></div></div>`;
 }
@@ -1456,8 +1567,11 @@ $('#form-login').addEventListener('submit', async e => {
   location.replace(location.pathname + '?entrou=' + Date.now());
 });
 if (location.search) history.replaceState(null, '', location.pathname);
-const { data: { session } } = await sb.auth.getSession();
-if (session) entrarNoApp(session.user); else $('#tela-login').classList.remove('hidden');
+let session = null;
+try { ({ data: { session } } = await sb.auth.getSession()); } catch (_) {}
+if (!session && !navigator.onLine) { try { session = JSON.parse(localStorage.getItem('sb-mslsicszlhsnpxtuvqng-auth-token')); } catch (_) {} }
+atualizarFaixaOff();
+if (session?.user) { entrarNoApp(session.user); enviarFila(); } else $('#tela-login').classList.remove('hidden');
 </script>
 </body>
 </html>
